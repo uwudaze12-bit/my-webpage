@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Auto Painting - Digital Impressionist</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #0f0f0f;
+    overflow: hidden;
+    font-family: 'Georgia', serif;
+  }
+
+  canvas {
+    display: block;
+    cursor: none;
+  }
+
+  .overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 100;
+  }
+
+  .title {
+    position: absolute;
+    top: 40px;
+    left: 50px;
+    color: rgba(255, 255, 255, 0.9);
+    font-size: 2.5em;
+    font-weight: 300;
+    letter-spacing: 3px;
+    text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+    opacity: 0;
+    animation: fadeIn 3s ease-out 1s forwards;
+  }
+
+  .subtitle {
+    position: absolute;
+    top: 90px;
+    left: 50px;
+    color: rgba(255, 255, 255, 0.6);
+    font-size: 1em;
+    font-style: italic;
+    letter-spacing: 1px;
+    opacity: 0;
+    animation: fadeIn 3s ease-out 2s forwards;
+  }
+
+  .progress-container {
+    position: absolute;
+    bottom: 40px;
+    left: 50px;
+    right: 50px;
+    height: 2px;
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 1px;
+    overflow: hidden;
+  }
+
+  .progress-bar {
+    height: 100%;
+    background: linear-gradient(90deg, #ff6b6b, #4ecdc4);
+    width: 0%;
+    transition: width 0.3s ease;
+  }
+
+  .stats {
+    position: absolute;
+    bottom: 60px;
+    right: 50px;
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 0.9em;
+    letter-spacing: 1px;
+    text-align: right;
+  }
+
+  .counter {
+    font-size: 1.5em;
+    font-weight: bold;
+    color: #4ecdc4;
+  }
+
+  .signature {
+    position: absolute;
+    top: 40px;
+    right: 50px;
+    color: rgba(255, 255, 255, 0.4);
+    font-size: 0.8em;
+    letter-spacing: 2px;
+    opacity: 0;
+    animation: fadeIn 3s ease-out 3s forwards;
+  }
+
+  .loading {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    color: rgba(255, 255, 255, 0.8);
+    font-size: 1.5em;
+    letter-spacing: 2px;
+    z-index: 1000;
+  }
+
+  .completion-message {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    color: rgba(255, 255, 255, 0.9);
+    font-size: 2em;
+    text-align: center;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 1000;
+  }
+
+  .brush-cursor {
+    position: fixed;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    pointer-events: none;
+    z-index: 100;
+    transform: translate(-50%, -50%);
+    mix-blend-mode: difference;
+    display: none;
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.1); }
+  }
+
+  @keyframes strokePulse {
+    0% { stroke-dashoffset: 1000; }
+    100% { stroke-dashoffset: 0; }
+  }
+</style>
+</head>
+
+<body>
+<canvas id="canvas"></canvas>
+
+<div class="overlay">
+  <div class="title">DIGITAL IMPRESSIONIST</div>
+  <div class="subtitle">Automatic Painting in Progress</div>
+  <div class="progress-container">
+    <div class="progress-bar" id="progressBar"></div>
+  </div>
+  <div class="stats">
+    STROKES: <span class="counter" id="strokeCounter">0</span><br>
+    COMPLETION: <span id="completionPercent">0%</span>
+  </div>
+  <div class="signature">AI ARTIST v1.0</div>
+</div>
+
+<div class="loading" id="loading">Loading image...</div>
+<div class="completion-message" id="completionMessage">Masterpiece Complete!</div>
+<div class="brush-cursor" id="brushCursor"></div>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const loading = document.getElementById("loading");
+const completionMessage = document.getElementById("completionMessage");
+const brushCursor = document.getElementById("brushCursor");
+const progressBar = document.getElementById("progressBar");
+const strokeCounter = document.getElementById("strokeCounter");
+const completionPercent = document.getElementById("completionPercent");
+
+// Configuration with personality
+const config = {
+  paintSpeed: 150, // strokes per frame
+  strokeDensity: 3, // lower = more dense
+  brushSize: { min: 0.8, max: 3.5 },
+  strokeTypes: ['ellipse', 'rectangle', 'line', 'dot'],
+  mood: 'impressionist', // 'impressionist', 'expressionist', 'pointillist', 'abstract'
+  colorIntensity: 1.2,
+  strokeRandomness: 0.3,
+  paintingOrder: 'centrifugal' // 'centrifugal', 'spiral', 'random', 'grid'
+};
+
+// State
+let strokes = [];
+let currentStrokeIndex = 0;
+let totalStrokes = 0;
+let isPainting = false;
+let isComplete = false;
+let mouseX = 0;
+let mouseY = 0;
+let startTime = 0;
+
+// Image setup
+const img = new Image();
+img.src = "image.jpg"; // Your image
+
+// Mood-based adjustments
+function applyMoodSettings() {
+  switch(config.mood) {
+    case 'expressionist':
+      config.brushSize.max = 5;
+      config.colorIntensity = 1.5;
+      config.strokeRandomness = 0.5;
+      break;
+    case 'pointillist':
+      config.brushSize.max = 2;
+      config.strokeDensity = 2;
+      config.paintSpeed = 200;
+      break;
+    case 'abstract':
+      config.brushSize.max = 8;
+      config.colorIntensity = 1.8;
+      config.strokeRandomness = 0.7;
+      break;
+    default: // impressionist
+      config.brushSize.max = 3.5;
+      config.colorIntensity = 1.2;
+      config.strokeRandomness = 0.3;
+  }
+}
+
+// Initialize
+function resizeCanvas() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+// Mouse tracking for brush cursor
+window.addEventListener('mousemove', (e) => {
+  mouseX = e.clientX;
+  mouseY = e.clientY;
+  brushCursor.style.left = mouseX + 'px';
+  brushCursor.style.top = mouseY + 'px';
+  
+  // Update brush cursor size based on painting progress
+  if (isPainting && !isComplete) {
+    const progress = currentStrokeIndex / totalStrokes;
+    const size = 20 + (progress * 40);
+    brushCursor.style.width = size + 'px';
+    brushCursor.style.height = size + 'px';
+    brushCursor.style.borderRadius = config.mood === 'pointillist' ? '50%' : '2px';
+  }
+});
+
+window.addEventListener('mouseenter', () => {
+  brushCursor.style.display = 'block';
+});
+
+window.addEventListener('mouseleave', () => {
+  brushCursor.style.display = 'none';
+});
+
+// Load image and prepare strokes
+img.onload = () => {
+  loading.textContent = "Preparing canvas...";
+  
+  // Start with a dark background for dramatic effect
+  ctx.fillStyle = "#0a0a0a";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  
+  // Apply mood settings
+  applyMoodSettings();
+  
+  // Generate strokes with personality
+  generateStrokes();
+  
+  loading.style.opacity = '0';
+  setTimeout(() => {
+    loading.style.display = 'none';
+    startTime = Date.now();
+    isPainting = true;
+    requestAnimationFrame(paint);
+  }, 1000);
+};
+
+function generateStrokes() {
+  const step = config.strokeDensity;
+  strokes = [];
+  
+  // Calculate center for centrifugal painting
+  const centerX = canvas.width / 2;
+  const centerY = canvas.height / 2;
+  
+  for (let y = 0; y < canvas.height; y += step) {
+    for (let x = 0; x < canvas.width; x += step) {
+      const ix = (x / canvas.width) * img.width;
+      const iy = (y / canvas.height) * img.height;
+      
+      // Calculate distance from center for ordering
+      const dx = x - centerX;
+      const dy = y - centerY;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      const angle = Math.atan2(dy, dx);
+      
+      // Determine stroke type based on position and randomness
+      const strokeType = config.strokeTypes[
+        Math.floor(Math.random() * config.strokeTypes.length)
+      ];
+      
+      // Vary brush size based on position and mood
+      const sizeVariation = Math.sin(x * 0.01) * Math.cos(y * 0.01) * config.strokeRandomness;
+      const brushSize = config.brushSize.min + 
+        (config.brushSize.max - config.brushSize.min) * 
+        (0.5 + sizeVariation);
+      
+      strokes.push({
+        x,
+        y,
+        ix,
+        iy,
+        size: brushSize,
+        type: strokeType,
+        rotation: Math.random() * Math.PI * 2,
+        distance: distance,
+        angle: angle,
+        originalX: x,
+        originalY: y,
+        wiggle: Math.random() * 2 - 1,
+        alpha: 0.85 + Math.random() * 0.15,
+        colorIntensity: 0.9 + Math.random() * 0.2
+      });
+    }
+  }
+  
+  totalStrokes = strokes.length;
+  
+  // Sort strokes based on painting order preference
+  switch(config.paintingOrder) {
+    case 'centrifugal':
+      strokes.sort((a, b) => a.distance - b.distance);
+      break;
+    case 'spiral':
+      strokes.sort((a, b) => {
+        const orderA = a.distance * 0.01 + a.angle;
+        const orderB = b.distance * 0.01 + b.angle;
+        return orderA - orderB;
+      });
+      break;
+    case 'random':
+      // Shuffle array
+      for (let i = strokes.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [strokes[i], strokes[j]] = [strokes[j], strokes[i]];
+      }
+      break;
+    case 'grid':
+      // Default (top-left to bottom-right)
+      strokes.sort((a, b) => {
+        if (Math.abs(a.y - b.y) < 10) {
+          return a.x - b.x;
+        }
+        return a.y - b.y;
+      });
+      break;
+  }
+  
+  loading.textContent = `${totalStrokes.toLocaleString()} strokes prepared...`;
+}
+
+function paint() {
+  if (!isPainting || isComplete) return;
+  
+  // Calculate how many strokes to paint this frame (varies slightly for organic feel)
+  const speedVariation = Math.sin(Date.now() * 0.001) * 0.2 + 1;
+  const strokesThisFrame = Math.floor(config.paintSpeed * speedVariation);
+  
+  // Paint strokes
+  for (let i = 0; i < strokesThisFrame; i++) {
+    if (currentStrokeIndex >= strokes.length) {
+      completePainting();
+      return;
+    }
+    
+    const stroke = strokes[currentStrokeIndex];
+    drawStroke(stroke);
+    currentStrokeIndex++;
+    
+    // Update UI
+    const progress = currentStrokeIndex / totalStrokes;
+    progressBar.style.width = `${progress * 100}%`;
+    strokeCounter.textContent = currentStrokeIndex.toLocaleString();
+    completionPercent.textContent = `${Math.round(progress * 100)}%`;
+    
+    // Update brush cursor color based on progress
+    const hue = (progress * 360) % 360;
+    brushCursor.style.borderColor = `hsla(${hue}, 80%, 70%, 0.5)`;
+  }
+  
+  requestAnimationFrame(paint);
+}
+
+function drawStroke(stroke) {
+  ctx.save();
+  
+  // Add subtle wiggling for organic feel
+  const wiggleX = Math.sin(Date.now() * 0.001 + stroke.originalX * 0.01) * stroke.wiggle;
+  const wiggleY = Math.cos(Date.now() * 0.001 + stroke.originalY * 0.01) * stroke.wiggle;
+  
+  ctx.translate(stroke.x + wiggleX, stroke.y + wiggleY);
+  ctx.rotate(stroke.rotation);
+  
+  // Set clip path based on stroke type
+  ctx.beginPath();
+  switch(stroke.type) {
+    case 'ellipse':
+      ctx.ellipse(0, 0, stroke.size * 2.5, stroke.size, 0, 0, Math.PI * 2);
+      break;
+    case 'rectangle':
+      ctx.rect(-stroke.size * 1.5, -stroke.size * 0.6, stroke.size * 3, stroke.size * 1.2);
+      break;
+    case 'line':
+      ctx.moveTo(-stroke.size * 2, 0);
+      ctx.lineTo(stroke.size * 2, 0);
+      ctx.lineWidth = stroke.size * 0.5;
+      break;
+    case 'dot':
+      ctx.arc(0, 0, stroke.size, 0, Math.PI * 2);
+      break;
+  }
+  ctx.clip();
+  
+  // Adjust global alpha for depth
+  ctx.globalAlpha = stroke.alpha;
+  
+  // Apply color intensity
+  ctx.filter = `brightness(${stroke.colorIntensity}) saturate(${config.colorIntensity})`;
+  
+  // Draw the image segment
+  const sampleSize = config.mood === 'pointillist' ? 4 : 6;
+  ctx.drawImage(
+    img,
+    stroke.ix - sampleSize/2, stroke.iy - sampleSize/2,
+    sampleSize, sampleSize,
+    -sampleSize/2, -sampleSize/2,
+    sampleSize, sampleSize
+  );
+  
+  // Add subtle overlay for artistic effect
+  if (config.mood === 'expressionist' || config.mood === 'abstract') {
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.fillStyle = `hsla(${Math.random() * 360}, 50%, 50%, 0.1)`;
+    ctx.fillRect(-sampleSize/2, -sampleSize/2, sampleSize, sampleSize);
+  }
+  
+  ctx.restore();
+  
+  // Occasionally add a "happy accident" (random extra stroke)
+  if (Math.random() < 0.002 && config.mood !== 'pointillist') {
+    const happyX = stroke.x + (Math.random() - 0.5) * 100;
+    const happyY = stroke.y + (Math.random() - 0.5) * 100;
+    if (happyX > 0 && happyX < canvas.width && happyY > 0 && happyY < canvas.height) {
+      const happyStroke = {
+        x: happyX,
+        y: happyY,
+        ix: (happyX / canvas.width) * img.width,
+        iy: (happyY / canvas.height) * img.height,
+        size: stroke.size * (0.5 + Math.random() * 1.5),
+        type: stroke.type,
+        rotation: Math.random() * Math.PI * 2,
+        alpha: 0.5 + Math.random() * 0.3,
+        colorIntensity: 1 + Math.random()
+      };
+      drawStroke(happyStroke);
+    }
+  }
+}
+
+function completePainting() {
+  isComplete = true;
+  isPainting = false;
+  
+  // Calculate painting time
+  const paintingTime = ((Date.now() - startTime) / 1000).toFixed(1);
+  
+  // Show completion message
+  completionMessage.textContent = `Masterpiece Complete!\n${totalStrokes.toLocaleString()} strokes in ${paintingTime}s`;
+  completionMessage.style.opacity = '1';
+  completionMessage.style.animation = 'fadeIn 2s ease-out';
+  
+  // Add final signature
+  setTimeout(() => {
+    ctx.save();
+    ctx.globalAlpha = 0.3;
+    ctx.fillStyle = 'white';
+    ctx.font = 'italic 20px Georgia';
+    ctx.textAlign = 'right';
+    ctx.fillText('Digital Impressionist', canvas.width - 50, canvas.height - 50);
+    ctx.fillText(new Date().getFullYear(), canvas.width - 50, canvas.height - 25);
+    ctx.restore();
+  }, 1000);
+  
+  // Hide brush cursor
+  brushCursor.style.display = 'none';
+  
+  // Auto-hide completion message after 5 seconds
+  setTimeout(() => {
+    completionMessage.style.opacity = '0';
+    completionMessage.style.transition = 'opacity 2s ease-out';
+  }, 5000);
+}
+
+// Keyboard shortcuts for interaction
+document.addEventListener('keydown', (e) => {
+  switch(e.key) {
+    case ' ':
+      isPainting = !isPainting;
+      if (isPainting && !isComplete) requestAnimationFrame(paint);
+      break;
+    case 'r':
+      resetPainting();
+      break;
+    case 'm':
+      const moods = ['impressionist', 'expressionist', 'pointillist', 'abstract'];
+      const currentIndex = moods.indexOf(config.mood);
+      config.mood = moods[(currentIndex + 1) % moods.length];
+      applyMoodSettings();
+      resetPainting();
+      break;
+    case '+':
+      config.paintSpeed = Math.min(config.paintSpeed + 50, 500);
+      break;
+    case '-':
+      config.paintSpeed = Math.max(config.paintSpeed - 50, 10);
+      break;
+  }
+});
+
+function resetPainting() {
+  currentStrokeIndex = 0;
+  isComplete = false;
+  isPainting = false;
+  
+  // Clear canvas
+  ctx.fillStyle = "#0a0a0a";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  
+  // Reset UI
+  progressBar.style.width = '0%';
+  strokeCounter.textContent = '0';
+  completionPercent.textContent = '0%';
+  
+  // Regenerate strokes with current settings
+  generateStrokes();
+  
+  // Show loading briefly
+  loading.style.display = 'block';
+  loading.style.opacity = '1';
+  loading.textContent = "Preparing new painting...";
+  
+  setTimeout(() => {
+    loading.style.opacity = '0';
+    setTimeout(() => {
+      loading.style.display = 'none';
+      startTime = Date.now();
+      isPainting = true;
+      requestAnimationFrame(paint);
+    }, 500);
+  }, 1000);
+}
+
+// Display controls hint
+setTimeout(() => {
+  const hint = document.createElement('div');
+  hint.style.position = 'fixed';
+  hint.style.bottom = '20px';
+  hint.style.left = '50%';
+  hint.style.transform = 'translateX(-50%)';
+  hint.style.color = 'rgba(255,255,255,0.5)';
+  hint.style.fontSize = '0.8em';
+  hint.style.letterSpacing = '1px';
+  hint.style.opacity = '0';
+  hint.style.animation = 'fadeIn 2s ease-out 5s forwards';
+  hint.textContent = 'SPACE: Pause/Resume | R: Restart | M: Change Mood | +/-: Speed';
+  document.body.appendChild(hint);
+}, 5000);
+
+// Initial instructions
+loading.textContent = "Loading masterpiece...";
+</script>
+</body>
+</html>
